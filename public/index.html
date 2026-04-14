@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Spritpreise Radar</title>
+    <style>
+        :root { --bg: #f3f4f6; --card: #ffffff; --text: #1f2937; --primary: #3b82f6; --green: #10b981; --red: #ef4444; }
+        @media (prefers-color-scheme: dark) { :root { --bg: #111827; --card: #1f2937; --text: #f9fafb; } }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 15px; }
+        .container { max-width: 500px; margin: 0 auto; padding-bottom: 30px; }
+        h1 { text-align: center; font-size: 1.5rem; margin-bottom: 20px; }
+        .filter-card { background: var(--card); padding: 15px; border-radius: 12px; margin-bottom: 20px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+        .filter-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px; }
+        .checkbox-group { display: flex; gap: 15px; flex-wrap: wrap; }
+        .checkbox-label { display: flex; align-items: center; gap: 5px; cursor: pointer; font-weight: bold; }
+        input[type="range"] { width: 100%; margin-top: 10px; }
+        .controls { display: flex; gap: 10px; margin-bottom: 15px; }
+        input[type="number"] { flex: 1; padding: 12px; border-radius: 8px; border: 1px solid #ccc; font-size: 16px; background: var(--card); color: var(--text); }
+        button { padding: 12px 16px; border: none; border-radius: 8px; background: var(--primary); color: white; font-weight: bold; cursor: pointer; font-size: 16px; flex: 1; }
+        button:active { opacity: 0.8; }
+        .station-card { background: var(--card); padding: 16px; border-radius: 12px; margin-bottom: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        .station-header { display: flex; justify-content: space-between; margin-bottom: 10px; border-bottom: 1px solid #eee; padding-bottom: 10px; }
+        .station-info h2 { margin: 0 0 4px 0; font-size: 1.1rem; }
+        .station-info p { margin: 0; font-size: 0.9rem; opacity: 0.8; }
+        .prices-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); gap: 10px; }
+        .price-item { text-align: center; background: rgba(0,0,0,0.03); padding: 8px; border-radius: 8px; }
+        .price-label { font-size: 0.8rem; font-weight: bold; color: gray; margin-bottom: 2px; }
+        .price-value { font-size: 1.2rem; font-weight: bold; }
+        .trend { font-size: 0.75rem; font-weight: bold; border-radius: 4px; padding: 2px 4px; display: inline-block; margin-top: 4px; }
+        .trend.up { background: rgba(239, 68, 68, 0.2); color: var(--red); }
+        .trend.down { background: rgba(16, 185, 129, 0.2); color: var(--green); }
+        .trend.neutral { background: rgba(156, 163, 175, 0.2); color: gray; }
+        .closed { opacity: 0.5; }
+        .loader { text-align: center; display: none; margin: 20px 0; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>⛽ Spritpreise Radar</h1>
+        
+        <div class="filter-card">
+            <div class="filter-row">
+                <strong>Kraftstoffe:</strong>
+                <div class="checkbox-group">
+                    <label class="checkbox-label"><input type="checkbox" id="chk-e10" checked> E10</label>
+                    <label class="checkbox-label"><input type="checkbox" id="chk-e5"> E5</label>
+                    <label class="checkbox-label"><input type="checkbox" id="chk-diesel" checked> Diesel</label>
+                </div>
+            </div>
+            <div>
+                <div style="display: flex; justify-content: space-between;">
+                    <strong>Suchradius:</strong>
+                    <span id="radius-val">5 km</span>
+                </div>
+                <input type="range" id="slider-radius" min="1" max="15" value="5" oninput="document.getElementById('radius-val').innerText = this.value + ' km'">
+            </div>
+            <div style="margin-top: 15px; border-top: 1px solid #eee; padding-top: 10px;">
+                <label class="checkbox-label"><input type="checkbox" id="chk-open" checked> Nur geöffnete Tankstellen</label>
+            </div>
+        </div>
+        
+        <div class="controls">
+            <button onclick="getLocation()">📍 Mein Standort</button>
+        </div>
+        <div class="controls">
+            <input type="number" id="plz-input" placeholder="PLZ eingeben..." pattern="[0-9]*">
+            <button onclick="searchPLZ()">Suchen</button>
+        </div>
+
+        <div id="loader" class="loader">🔄 Lade Daten...</div>
+        <div id="results"></div>
+    </div>
+
+    <script>
+        const resultsDiv = document.getElementById('results');
+        const loader = document.getElementById('loader');
+
+        function getActiveFilters() {
+            return {
+                e10: document.getElementById('chk-e10').checked,
+                e5: document.getElementById('chk-e5').checked,
+                diesel: document.getElementById('chk-diesel').checked,
+                radius: document.getElementById('slider-radius').value,
+                onlyOpen: document.getElementById('chk-open').checked
+            };
+        }
+
+        function getLocation() {
+            if (navigator.geolocation) {
+                loader.style.display = 'block';
+                resultsDiv.innerHTML = '';
+                navigator.geolocation.getCurrentPosition(
+                    (position) => {
+                        const radius = getActiveFilters().radius;
+                        fetchPrices(`lat=${position.coords.latitude}&lng=${position.coords.longitude}&radius=${radius}`);
+                    },
+                    (error) => { alert("GPS Fehler."); loader.style.display = 'none'; }
+                );
+            } else {
+                alert("GPS nicht unterstützt.");
+            }
+        }
+
+        function searchPLZ() {
+            const plz = document.getElementById('plz-input').value;
+            if (plz.length >= 4) {
+                loader.style.display = 'block';
+                resultsDiv.innerHTML = '';
+                const radius = getActiveFilters().radius;
+                fetchPrices(`plz=${plz}&radius=${radius}`);
+            } else {
+                alert("Bitte gültige PLZ eingeben.");
+            }
+        }
+
+        async function fetchPrices(query) {
+            try {
+                const response = await fetch(`/api/prices?${query}`);
+                const data = await response.json();
+                
+                if (data.error) throw new Error(data.error);
+                if (!data.data || !data.data.stations) throw new Error("Keine Tankstellen gefunden.");
+
+                renderStations(data.data.stations);
+            } catch (error) {
+                resultsDiv.innerHTML = `<p style="color: var(--red); text-align:center;">Fehler: ${error.message}</p>`;
+            } finally {
+                loader.style.display = 'none';
+            }
+        }
+
+        function getTrendHtml(change, timestamp) {
+            let timeStr = "";
+            if (timestamp) {
+                const date = new Date(timestamp * 1000);
+                const time = date.toLocaleTimeString('de-DE', {hour: '2-digit', minute:'2-digit'});
+                timeStr = `<div style="font-size: 0.65rem; color: gray; font-weight: normal; margin-top: 2px;">${time} Uhr</div>`;
+            }
+
+            if (!change) return `<div class="trend neutral">0 Cent</div>${timeStr}`;
+            const changeCent = change / 10;
+            if (changeCent > 0) return `<div class="trend up">↗ +${changeCent} Cent</div>${timeStr}`;
+            if (changeCent < 0) return `<div class="trend down">↘ ${changeCent} Cent</div>${timeStr}`;
+            return `<div class="trend neutral">0 Cent</div>${timeStr}`;
+        }
+
+        function renderStations(stations) {
+            resultsDiv.innerHTML = '';
+            const filters = getActiveFilters();
+
+            let filteredStations = stations.filter(s => {
+                if (filters.onlyOpen && !s.isOpen) return false;
+                if (!s.prices) return false;
+                if (filters.e10 && s.prices.e10) return true;
+                if (filters.e5 && s.prices.e5) return true;
+                if (filters.diesel && s.prices.diesel) return true;
+                return false;
+            });
+
+            filteredStations.sort((a, b) => {
+                if (filters.e10 && a.prices.e10 && b.prices.e10) return a.prices.e10 - b.prices.e10;
+                if (filters.diesel && a.prices.diesel && b.prices.diesel) return a.prices.diesel - b.prices.diesel;
+                if (filters.e5 && a.prices.e5 && b.prices.e5) return a.prices.e5 - b.prices.e5;
+                return a.dist - b.dist;
+            });
+
+            filteredStations.forEach(s => {
+                const card = document.createElement('div');
+                card.className = `station-card ${s.isOpen ? '' : 'closed'}`;
+                
+                let pricesHtml = '';
+                if (filters.e10 && s.prices.e10) {
+                    pricesHtml += `<div class="price-item"><div class="price-label">E10</div><div class="price-value">${s.prices.e10.toFixed(3)}</div>${getTrendHtml(s.prices.e10_ch, s.prices.e10_ts)}</div>`;
+                }
+                if (filters.e5 && s.prices.e5) {
+                    pricesHtml += `<div class="price-item"><div class="price-label">E5</div><div class="price-value">${s.prices.e5.toFixed(3)}</div>${getTrendHtml(s.prices.e5_ch, s.prices.e5_ts)}</div>`;
+                }
+                if (filters.diesel && s.prices.diesel) {
+                    pricesHtml += `<div class="price-item"><div class="price-label">Diesel</div><div class="price-value">${s.prices.diesel.toFixed(3)}</div>${getTrendHtml(s.prices.diesel_ch, s.prices.diesel_ts)}</div>`;
+                }
+
+                card.innerHTML = `
+                    <div class="station-header">
+                        <div class="station-info">
+                            <h2>${s.name}</h2>
+                            <p>${s.street} ${s.house_number} (${s.dist.toFixed(1)} km)</p>
+                        </div>
+                        <div style="color: ${s.isOpen ? 'var(--green)' : 'var(--red)'}; font-weight:bold; text-align:right;">
+                            ${s.isOpen ? 'Geöffnet' : 'Geschlossen'}
+                        </div>
+                    </div>
+                    <div class="prices-grid">
+                        ${pricesHtml}
+                    </div>
+                `;
+                resultsDiv.appendChild(card);
+            });
+            
+            if(filteredStations.length === 0) {
+                resultsDiv.innerHTML = '<p style="text-align:center;">Keine Tankstellen für diese Auswahl gefunden.</p>';
+            }
+        }
+    </script>
+</body>
+</html>
