@@ -4,13 +4,17 @@ const path = require('path');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const API_KEY = "c716ca72-826c-44b3-a06d-a74feefd65b0";
+
+// Der offizielle Key für die echten Preise & Öffnungszeiten
+const API_KEY_OFFICIAL = "b36edeb6-6899-4a50-bd43-4538f8a84a41";
+// Der Public-Key der Webseite für die Preistendenzen und Uhrzeiten
+const API_KEY_WEB = "c716ca72-826c-44b3-a06d-a74feefd65b0";
 
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.get('/api/prices', async (req, res) => {
     let { lat, lng, plz, radius } = req.query;
-    const searchRadius = radius || 5;
+    const searchRadius = Math.min(radius || 5, 25);
 
     try {
         if (plz) {
@@ -28,44 +32,38 @@ app.get('/api/prices', async (req, res) => {
             return res.status(400).json({ error: "Fehlende Koordinaten oder PLZ" });
         }
 
-        // Haupt-API für Preise, Tendenzen und Zeitstempel
-        const mainUrl = `https://tankerkoenig.de/ajax_v3_public/get_stations_near_position.php?lat=${lat}&lng=${lng}&radius=${searchRadius}&apikey=${API_KEY}`;
-        // Zweit-API für die echten Öffnungszeiten
-        const statusUrl = `https://creativecommons.tankerkoenig.de/ajax_v3_public/find_stations_near_position.php?lat=${lat}&lng=${lng}&radius=${searchRadius}&apikey=${API_KEY}`;
+        // 1. Offizielle API mit dem NEUEN Key
+        const tkUrl = `https://creativecommons.tankerkoenig.de/json/list.php?lat=${lat}&lng=${lng}&rad=${searchRadius}&type=all&sort=dist&apikey=${API_KEY_OFFICIAL}`;
+        
+        // 2. Inoffizielle API mit dem ALTEN Web-Key
+        const trendUrl = `https://tankerkoenig.de/ajax_v3_public/get_stations_near_position.php?lat=${lat}&lng=${lng}&radius=${searchRadius}&apikey=${API_KEY_WEB}`;
 
-        // Beide abfragen, Fehler der Status-API ignorieren wir lautlos
-        const [mainRes, statusRes] = await Promise.all([
-            axios.get(mainUrl).catch(() => ({ data: null })),
-            axios.get(statusUrl).catch(() => ({ data: null }))
+        // Beide APIs gleichzeitig abfragen
+        const [tkRes, trendRes] = await Promise.all([
+            axios.get(tkUrl).catch(() => ({ data: { ok: false } })),
+            axios.get(trendUrl).catch(() => ({ data: null }))
         ]);
 
-        let stations = mainRes.data?.data?.stations || [];
-        
-        let statusStations = [];
-        if (statusRes.data && Array.isArray(statusRes.data.stations)) {
-            statusStations = statusRes.data.stations;
-        } else if (statusRes.data?.data && Array.isArray(statusRes.data.data.stations)) {
-            statusStations = statusRes.data.data.stations;
+        if (tkRes.data && tkRes.data.ok === false) {
+            return res.status(500).json({ error: tkRes.data.message || "API Fehler" });
         }
 
-        // Öffnungszeiten patchen
-        stations = stations.map(station => {
-            let isOpen = station.opents === 1; 
-            if (statusStations.length > 0) {
-                const realStatus = statusStations.find(s => s.id === station.id);
-                if (realStatus) {
-                    if (typeof realStatus.isOpen !== 'undefined') {
-                        isOpen = realStatus.isOpen === true || realStatus.isOpen === 1;
-                    } else if (typeof realStatus.opents !== 'undefined') {
-                        isOpen = realStatus.opents === 1;
-                    }
-                }
+        let stations = tkRes.data.stations || [];
+        const trendStations = trendRes.data?.data?.stations || [];
+
+        // Daten zusammenführen
+        stations = stations.map(s => {
+            // Die inoffizielle API hat die Tendenzen unter trend.prices
+            const trend = trendStations.find(t => t.id === s.id);
+            if (trend && trend.prices) {
+                s.e10_ch = trend.prices.e10_ch; s.e10_ts = trend.prices.e10_ts;
+                s.e5_ch = trend.prices.e5_ch; s.e5_ts = trend.prices.e5_ts;
+                s.diesel_ch = trend.prices.diesel_ch; s.diesel_ts = trend.prices.diesel_ts;
             }
-            station.isOpen = isOpen;
-            return station;
+            return s;
         });
 
-        res.json({ data: { stations } });
+        res.json({ stations: stations });
 
     } catch (error) {
         console.error(error);

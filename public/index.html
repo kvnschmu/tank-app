@@ -22,17 +22,21 @@
         .station-card { background: var(--card); padding: 16px; border-radius: 12px; margin-bottom: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
         .station-header { display: flex; justify-content: space-between; margin-bottom: 10px; border-bottom: 1px solid #eee; padding-bottom: 10px; }
         .station-info h2 { margin: 0 0 4px 0; font-size: 1.1rem; }
-        .station-info p { margin: 0; font-size: 0.9rem; opacity: 0.8; }
+        .station-info p { margin: 0; font-size: 0.9rem; opacity: 0.8; line-height: 1.4; }
         .prices-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); gap: 10px; }
-        .price-item { text-align: center; background: rgba(0,0,0,0.03); padding: 8px; border-radius: 8px; }
+        .price-item { text-align: center; background: rgba(0,0,0,0.03); padding: 8px; border-radius: 8px; display: flex; flex-direction: column; justify-content: center; }
         .price-label { font-size: 0.8rem; font-weight: bold; color: gray; margin-bottom: 2px; }
         .price-value { font-size: 1.2rem; font-weight: bold; }
+        
         .trend { font-size: 0.75rem; font-weight: bold; border-radius: 4px; padding: 2px 4px; display: inline-block; margin-top: 4px; }
         .trend.up { background: rgba(239, 68, 68, 0.2); color: var(--red); }
         .trend.down { background: rgba(16, 185, 129, 0.2); color: var(--green); }
         .trend.neutral { background: rgba(156, 163, 175, 0.2); color: gray; }
-        .closed { opacity: 0.5; }
+        
+        .closed { opacity: 0.5; filter: grayscale(1); }
         .loader { text-align: center; display: none; margin: 20px 0; font-weight: bold; }
+        .nav-btn { display: inline-block; background: var(--primary); color: white; text-decoration: none; padding: 6px 12px; border-radius: 6px; font-size: 0.85rem; font-weight: bold; margin-top: 8px; }
+        .nav-btn:active { opacity: 0.8; }
     </style>
 </head>
 <body>
@@ -53,7 +57,7 @@
                     <strong>Suchradius:</strong>
                     <span id="radius-val">5 km</span>
                 </div>
-                <input type="range" id="slider-radius" min="1" max="15" value="5" oninput="document.getElementById('radius-val').innerText = this.value + ' km'">
+                <input type="range" id="slider-radius" min="1" max="25" value="5" oninput="document.getElementById('radius-val').innerText = this.value + ' km'">
             </div>
             <div style="margin-top: 15px; border-top: 1px solid #eee; padding-top: 10px;">
                 <label class="checkbox-label"><input type="checkbox" id="chk-open" checked> Nur geöffnete Tankstellen</label>
@@ -120,9 +124,9 @@
                 const data = await response.json();
                 
                 if (data.error) throw new Error(data.error);
-                if (!data.data || !data.data.stations) throw new Error("Keine Tankstellen gefunden.");
+                if (!data.stations) throw new Error("Keine Tankstellen gefunden.");
 
-                renderStations(data.data.stations);
+                renderStations(data.stations);
             } catch (error) {
                 resultsDiv.innerHTML = `<p style="color: var(--red); text-align:center;">Fehler: ${error.message}</p>`;
             } finally {
@@ -135,7 +139,7 @@
             if (timestamp) {
                 const date = new Date(timestamp * 1000);
                 const time = date.toLocaleTimeString('de-DE', {hour: '2-digit', minute:'2-digit'});
-                timeStr = `<div style="font-size: 0.65rem; color: gray; font-weight: normal; margin-top: 2px;">${time} Uhr</div>`;
+                timeStr = `<div style="font-size: 0.65rem; color: gray; font-weight: normal; margin-top: 4px;">letzte Änderung ${time} Uhr</div>`;
             }
 
             if (!change) return `<div class="trend neutral">0 Cent</div>${timeStr}`;
@@ -151,17 +155,18 @@
 
             let filteredStations = stations.filter(s => {
                 if (filters.onlyOpen && !s.isOpen) return false;
-                if (!s.prices) return false;
-                if (filters.e10 && s.prices.e10) return true;
-                if (filters.e5 && s.prices.e5) return true;
-                if (filters.diesel && s.prices.diesel) return true;
-                return false;
+                
+                let hasRequestedFuel = false;
+                if (filters.e10 && typeof s.e10 === 'number') hasRequestedFuel = true;
+                if (filters.e5 && typeof s.e5 === 'number') hasRequestedFuel = true;
+                if (filters.diesel && typeof s.diesel === 'number') hasRequestedFuel = true;
+                return hasRequestedFuel;
             });
 
             filteredStations.sort((a, b) => {
-                if (filters.e10 && a.prices.e10 && b.prices.e10) return a.prices.e10 - b.prices.e10;
-                if (filters.diesel && a.prices.diesel && b.prices.diesel) return a.prices.diesel - b.prices.diesel;
-                if (filters.e5 && a.prices.e5 && b.prices.e5) return a.prices.e5 - b.prices.e5;
+                if (filters.e10 && typeof a.e10 === 'number' && typeof b.e10 === 'number') return a.e10 - b.e10;
+                if (filters.diesel && typeof a.diesel === 'number' && typeof b.diesel === 'number') return a.diesel - b.diesel;
+                if (filters.e5 && typeof a.e5 === 'number' && typeof b.e5 === 'number') return a.e5 - b.e5;
                 return a.dist - b.dist;
             });
 
@@ -170,24 +175,34 @@
                 card.className = `station-card ${s.isOpen ? '' : 'closed'}`;
                 
                 let pricesHtml = '';
-                if (filters.e10 && s.prices.e10) {
-                    pricesHtml += `<div class="price-item"><div class="price-label">E10</div><div class="price-value">${s.prices.e10.toFixed(3)}</div>${getTrendHtml(s.prices.e10_ch, s.prices.e10_ts)}</div>`;
+                if (filters.e10 && typeof s.e10 === 'number') {
+                    pricesHtml += `<div class="price-item"><div class="price-label">E10</div><div class="price-value">${s.e10.toFixed(3)}</div>${getTrendHtml(s.e10_ch, s.e10_ts)}</div>`;
                 }
-                if (filters.e5 && s.prices.e5) {
-                    pricesHtml += `<div class="price-item"><div class="price-label">E5</div><div class="price-value">${s.prices.e5.toFixed(3)}</div>${getTrendHtml(s.prices.e5_ch, s.prices.e5_ts)}</div>`;
+                if (filters.e5 && typeof s.e5 === 'number') {
+                    pricesHtml += `<div class="price-item"><div class="price-label">E5</div><div class="price-value">${s.e5.toFixed(3)}</div>${getTrendHtml(s.e5_ch, s.e5_ts)}</div>`;
                 }
-                if (filters.diesel && s.prices.diesel) {
-                    pricesHtml += `<div class="price-item"><div class="price-label">Diesel</div><div class="price-value">${s.prices.diesel.toFixed(3)}</div>${getTrendHtml(s.prices.diesel_ch, s.prices.diesel_ts)}</div>`;
+                if (filters.diesel && typeof s.diesel === 'number') {
+                    pricesHtml += `<div class="price-item"><div class="price-label">Diesel</div><div class="price-value">${s.diesel.toFixed(3)}</div>${getTrendHtml(s.diesel_ch, s.diesel_ts)}</div>`;
                 }
+
+                // Der offizielle und sichere Navigation-Link für Google Maps
+                const mapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}`;
+                
+                // Fallback für PLZ und Ort, falls die API diese mal nicht mitliefert
+                const postCode = s.postCode || s.post_code || '';
+                const place = s.place || '';
 
                 card.innerHTML = `
                     <div class="station-header">
                         <div class="station-info">
-                            <h2>${s.name}</h2>
-                            <p>${s.street} ${s.house_number} (${s.dist.toFixed(1)} km)</p>
+                            <h2>${s.name || s.brand}</h2>
+                            <p>${s.street} ${s.houseNumber || ''}<br>${postCode} ${place} (${s.dist.toFixed(1)} km)</p>
                         </div>
-                        <div style="color: ${s.isOpen ? 'var(--green)' : 'var(--red)'}; font-weight:bold; text-align:right;">
-                            ${s.isOpen ? 'Geöffnet' : 'Geschlossen'}
+                        <div style="text-align: right;">
+                            <div style="color: ${s.isOpen ? 'var(--green)' : 'var(--red)'}; font-weight:bold;">
+                                ${s.isOpen ? 'Geöffnet' : 'Geschlossen'}
+                            </div>
+                            <a href="${mapsUrl}" target="_blank" class="nav-btn">🧭 Route</a>
                         </div>
                     </div>
                     <div class="prices-grid">
