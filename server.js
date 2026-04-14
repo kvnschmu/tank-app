@@ -5,14 +5,18 @@ const path = require('path');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Der offizielle Key für die echten Preise & Öffnungszeiten
-const API_KEY_OFFICIAL = "b36edeb6-6899-4a50-bd43-4538f8a84a41";
-// Der Public-Key der Webseite für die Preistendenzen und Uhrzeiten
-const API_KEY_WEB = "c716ca72-826c-44b3-a06d-a74feefd65b0";
+// Die Keys kommen jetzt sicher von außen (aus der Umgebung)
+const API_KEY_OFFICIAL = process.env.API_KEY_OFFICIAL;
+const API_KEY_WEB = process.env.API_KEY_WEB;
 
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.get('/api/prices', async (req, res) => {
+    // Sicherheitscheck: Sind die Keys überhaupt gesetzt?
+    if (!API_KEY_OFFICIAL || !API_KEY_WEB) {
+        return res.status(500).json({ error: "Server-Konfigurationsfehler: API Keys fehlen." });
+    }
+
     let { lat, lng, plz, radius } = req.query;
     const searchRadius = Math.min(radius || 5, 25);
 
@@ -32,13 +36,9 @@ app.get('/api/prices', async (req, res) => {
             return res.status(400).json({ error: "Fehlende Koordinaten oder PLZ" });
         }
 
-        // 1. Offizielle API mit dem NEUEN Key
         const tkUrl = `https://creativecommons.tankerkoenig.de/json/list.php?lat=${lat}&lng=${lng}&rad=${searchRadius}&type=all&sort=dist&apikey=${API_KEY_OFFICIAL}`;
-        
-        // 2. Inoffizielle API mit dem ALTEN Web-Key
         const trendUrl = `https://tankerkoenig.de/ajax_v3_public/get_stations_near_position.php?lat=${lat}&lng=${lng}&radius=${searchRadius}&apikey=${API_KEY_WEB}`;
 
-        // Beide APIs gleichzeitig abfragen
         const [tkRes, trendRes] = await Promise.all([
             axios.get(tkUrl).catch(() => ({ data: { ok: false } })),
             axios.get(trendUrl).catch(() => ({ data: null }))
@@ -51,9 +51,7 @@ app.get('/api/prices', async (req, res) => {
         let stations = tkRes.data.stations || [];
         const trendStations = trendRes.data?.data?.stations || [];
 
-        // Daten zusammenführen
         stations = stations.map(s => {
-            // Die inoffizielle API hat die Tendenzen unter trend.prices
             const trend = trendStations.find(t => t.id === s.id);
             if (trend && trend.prices) {
                 s.e10_ch = trend.prices.e10_ch; s.e10_ts = trend.prices.e10_ts;
